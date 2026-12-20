@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MP4 Video Chat</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh; display: flex; justify-content: center; align-items: center;
+      padding: 12px; font-family: Arial, sans-serif;
+      background: linear-gradient(135deg, #667eea, #764ba2);
+    }
+    .app {
+      width: 100%; max-width: 560px; height: min(94vh, 900px);
+      display: flex; flex-direction: column; overflow: hidden;
+      background: #fff; border-radius: 16px;
+      box-shadow: 0 18px 55px rgba(0,0,0,.25);
+    }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 10px; padding: 16px; color: #fff; background: #4a5fc1;
+      font-size: 18px; font-weight: 700;
+    }
+    header small { font-size: 12px; font-weight: 400; }
+    #status {
+      padding: 8px 14px; background: #eef1ff; color: #39478f;
+      font-size: 12px; border-bottom: 1px solid #e2e5f0;
+    }
+    #messages {
+      flex: 1; overflow-y: auto; padding: 14px; background: #f5f7fb;
+    }
+    .message {
+      max-width: 88%; margin: 0 0 12px; padding: 10px 13px;
+      border-radius: 13px; overflow-wrap: anywhere; font-size: 14px;
+    }
+    .mine { margin-left: auto; color: #fff; background: #4a5fc1; }
+    .other { margin-right: auto; color: #222; background: #e4e8f5; }
+    .sender { margin-bottom: 5px; font-size: 11px; font-weight: 700; opacity: .8; }
+    .message video { display: block; width: 100%; max-height: 360px; margin-top: 8px; background: #000; border-radius: 9px; }
+    .video-link { display: inline-block; margin-top: 7px; color: inherit; }
+    .upload-info { margin-top: 7px; font-size: 12px; }
+    .bar { height: 7px; margin-top: 5px; overflow: hidden; background: rgba(120,120,120,.25); border-radius: 9px; }
+    .bar span { display: block; width: 0; height: 100%; background: #ffd166; transition: width .15s; }
+    .composer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #ddd; background: #fff; }
+    .composer input[type="text"] {
+      min-width: 0; flex: 1; padding: 11px; border: 1px solid #ccc;
+      border-radius: 9px; font-size: 14px;
+    }
+    button, .pick {
+      display: inline-flex; justify-content: center; align-items: center;
+      padding: 10px 13px; border: 0; border-radius: 9px;
+      color: #fff; background: #4a5fc1; font-weight: 700; cursor: pointer;
+    }
+    button:disabled { opacity: .55; cursor: wait; }
+    .pick { color: #333; background: #eee; font-size: 19px; }
+    input[type="file"] { display: none; }
+    #nameLayer {
+      position: fixed; inset: 0; z-index: 5; display: flex;
+      align-items: center; justify-content: center; padding: 18px;
+      background: rgba(0,0,0,.68);
+    }
+    .name-box {
+      width: 100%; max-width: 340px; padding: 24px; text-align: center;
+      background: #fff; border-radius: 14px;
+    }
+    .name-box h3 { margin-bottom: 12px; }
+    .name-box input {
+      width: 100%; margin: 8px 0 12px; padding: 11px;
+      border: 1px solid #ccc; border-radius: 8px; font-size: 15px;
+    }
+    .name-box button { width: 100%; }
+    @media (max-width: 420px) {
+      body { padding: 0; }
+      .app { height: 100vh; border-radius: 0; }
+      .composer { gap: 6px; padding: 8px; }
+      .composer button { padding: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="nameLayer">
+    <div class="name-box">
+      <h3>Ismingizni kiriting</h3>
+      <input id="nameInput" type="text" maxlength="20" placeholder="Masalan: Zarrux" autocomplete="nickname">
+      <button id="startBtn" type="button">Chatga kirish</button>
+    </div>
+  </div>
+
+  <main class="app">
+    <header>
+      <span>🎥 MP4 Video Chat</span>
+      <small id="userBadge">Mehmon</small>
+    </header>
+    <div id="status">Firebase ulanishi kutilmoqda...</div>
+    <section id="messages" aria-live="polite"></section>
+    <div class="composer">
+      <label class="pick" for="videoInput" title="MP4 video tanlash">🎬</label>
+      <input id="videoInput" type="file" accept="video/mp4,.mp4">
+      <input id="textInput" type="text" placeholder="Xabar yozing..." aria-label="Xabar yozing">
+      <button id="sendBtn" type="button">Yuborish</button>
+    </div>
+  </main>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js";
+    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js";
+    import { getDatabase, ref as dbRef, push, onChildAdded } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-database.js";
+    import { getStorage, ref as storageRef, uploadBytesResumable, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.7.0/firebase-storage.js";
+
+    // DIQQAT: Quyidagi qiymatlar NAMUNA. Ularni o'zingizning Firebase Web App config'ingiz bilan almashtiring.
+    // Haqiqiy Firebase loyihasi ma'lumotlarisiz chat internetda ishlay olmaydi.
+    // Config: Firebase Console > Project settings > Your apps > Web app > SDK setup and configuration.
+    // storageBucket qiymatini Firebase ko'rsatgan nom bilan aynan bir xil yozing.
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+      databaseURL: "https://YOUR_DATABASE_NAME-default-rtdb.firebaseio.com",
+      projectId: "YOUR_PROJECT_ID",
+      storageBucket: "YOUR_STORAGE_BUCKET",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    const MAX_VIDEO_SIZE = 600 * 1024 * 1024; // 600 MB
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getDatabase(app);
+    const storage = getStorage(app);
+
+    const $ = (id) => document.getElementById(id);
+    const messages = $("messages");
+    const statusEl = $("status");
+    const textInput = $("textInput");
+    const videoInput = $("videoInput");
+    let displayName = "";
+    let currentUser = null;
+    let started = false;
+
+    function setStatus(message) {
+      statusEl.textContent = message;
+    }
+
+    function addMessage(data) {
+      const item = document.createElement("article");
+      item.className = "message " + (data.uid === currentUser?.uid ? "mine" : "other");
+
+      const sender = document.createElement("div");
+      sender.className = "sender";
+      sender.textContent = data.sender || "Mehmon";
+      item.appendChild(sender);
+
+      if (data.text) {
+        const body = document.createElement("div");
+        body.textContent = data.text;
+        item.appendChild(body);
+      }
+
+      if (data.videoURL) {
+        if (data.mediaType === "video/mp4") {
+          const video = document.createElement("video");
+          video.controls = true;
+          video.preload = "metadata";
+          video.playsInline = true;
+          video.src = data.videoURL;
+          item.appendChild(video);
+        } else {
+          const link = document.createElement("a");
+          link.className = "video-link";
+          link.href = data.videoURL;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = "📥 Videoni ochish";
+          item.appendChild(link);
+        }
+      }
+
+      messages.appendChild(item);
+      messages.scrollTop = messages.scrollHeight;
+    }
+
+    async function startChat() {
+      const name = $("nameInput").value.trim();
+      if (!name) {
+        alert("Ismingizni kiriting!");
+        return;
+      }
+      $("startBtn").disabled = true;
+      setStatus("Firebase'ga ulanmoqda...");
+      try {
+        const credential = await signInAnonymously(auth);
+        currentUser = credential.user;
+        displayName = name;
+        $("userBadge").textContent = displayName;
+        $("nameLayer").style.display = "none";
+
+        if (!started) {
+          started = true;
+          onChildAdded(dbRef(db, "messages"), (snapshot) => {
+            const data = snapshot.val();
+            if (data) addMessage(data);
+          }, (error) => {
+            console.error(error);
+            setStatus("Xabarlarni o'qishda xatolik: " + error.message);
+          });
+        }
+        setStatus("Ulandi. MP4 video yoki xabar yuborishingiz mumkin.");
+      } catch (error) {
+        console.error(error);
+        setStatus("Ulanishda xatolik: " + (error.code || error.message));
+        alert("Firebase ulanmadi. Firebase config va Anonymous Authentication sozlamalarini tekshiring.");
+        $("startBtn").disabled = false;
+      }
+    }
+
+    async function sendText() {
+      if (!currentUser) {
+        alert("Avval chatga kiring!");
+        return;
+      }
+      const text = textInput.value.trim();
+      if (!text) return;
+      try {
+        await push(dbRef(db, "messages"), {
+          uid: currentUser.uid, sender: displayName, text,
+          videoURL: null, mediaType: null, ts: Date.now()
+        });
+        textInput.value = "";
+      } catch (error) {
+        console.error(error);
+        setStatus("Xabar yuborilmadi: " + (error.code || error.message));
+      }
+    }
+
+    async function uploadVideo() {
+      const file = videoInput.files?.[0];
+      if (!file) return;
+
+      if (!currentUser) {
+        alert("Avval chatga kiring!");
+        videoInput.value = "";
+        return;
+      }
+      if (file.type !== "video/mp4" && !file.name.toLowerCase().endsWith(".mp4")) {
+        alert("Faqat MP4 video tanlang.");
+        videoInput.value = "";
+        return;
+      }
+      if (file.size > MAX_VIDEO_SIZE) {
+        alert("Video 600 MB dan katta bo'lmasligi kerak. Hajmi: " +
+          (file.size / 1024 / 1024).toFixed(1) + " MB");
+        videoInput.value = "";
+        return;
+      }
+
+      const progressItem = document.createElement("article");
+      progressItem.className = "message mine";
+      const sender = document.createElement("div");
+      sender.className = "sender";
+      sender.textContent = displayName;
+      const progressText = document.createElement("div");
+      progressText.className = "upload-info";
+      progressText.textContent = "Yuklanmoqda: 0%";
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      const fill = document.createElement("span");
+      bar.appendChild(fill);
+      progressItem.append(sender, progressText, bar);
+      messages.appendChild(progressItem);
+      messages.scrollTop = messages.scrollHeight;
+
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+      const objectPath = "videos/" + currentUser.uid + "/" + Date.now() + "_" + safeName;
+      const fileRef = storageRef(storage, objectPath);
+      const task = uploadBytesResumable(fileRef, file, {
+        contentType: "video/mp4",
+        customMetadata: { uploadedBy: currentUser.uid }
+      });
+
+      try {
+        await new Promise((resolve, reject) => {
+          task.on("state_changed", (snapshot) => {
+            const percent = snapshot.totalBytes
+              ? snapshot.bytesTransferred / snapshot.totalBytes * 100 : 0;
+            progressText.textContent = "Yuklanmoqda: " + percent.toFixed(1) + "%";
+            fill.style.width = percent + "%";
+          }, reject, resolve);
+        });
+
+        const videoURL = await getDownloadURL(task.snapshot.ref);
+        await push(dbRef(db, "messages"), {
+          uid: currentUser.uid, sender: displayName, text: "",
+          videoURL, mediaType: "video/mp4", fileName: file.name, ts: Date.now()
+        });
+        progressItem.remove();
+        setStatus("Video muvaffaqiyatli yuborildi.");
+      } catch (error) {
+        console.error(error);
+        progressText.textContent = "Yuklash xatosi: " + (error.code || error.message);
+        setStatus("Video yuklanmadi. Firebase Storage sozlamalarini tekshiring.");
+      } finally {
+        videoInput.value = "";
+      }
+    }
+
+    $("startBtn").addEventListener("click", startChat);
+    $("nameInput").addEventListener("keydown", (event) => {
+      if (event.key === "Enter") startChat();
+    });
+    $("sendBtn").addEventListener("click", sendText);
+    textInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") sendText();
+    });
+    videoInput.addEventListener("change", uploadVideo);
+
+    const configMissing = Object.values(firebaseConfig).some((value) =>
+      typeof value === "string" && (value.includes("YOUR_") ||
+      value.includes("PROJECT_ID") || value.includes("STORAGE_BUCKET") ||
+      value.includes("SENDER_ID") || value.includes("APP_ID"))
+    );
+    setStatus(configMissing
+      ? "Firebase Config namunaviy. Ishlatishdan oldin haqiqiy config qiymatlarini kiriting."
+      : "Firebase sozlamalari tayyor. Chatga kirishingiz mumkin.");
+  </script>
+</body>
+</html>
